@@ -40,8 +40,28 @@ $subtotal = 0.0;
 foreach ($carrinho as $item) {
     $subtotal += ((float)$item['preco'] * (int)$item['qtd']);
 }
-$frete = ($subtotal >= 199 || $subtotal == 0) ? 0.0 : 29.90;
+
+$cotacaoAtual = $_SESSION['frete_cotado'] ?? null;
+if ($cotacaoAtual && !empty($cotacaoAtual['opcoes'][0])) {
+    $frete = (float)$cotacaoAtual['opcoes'][0]['valor'];
+} else {
+    $frete = ($subtotal >= 199 || $subtotal == 0) ? 0.0 : 29.90;
+}
 $totalGeral = $subtotal + $frete;
+
+$enderecoInputPadrao = '';
+if ($cotacaoAtual) {
+    $enderecoInputPadrao = implode(', ', array_filter([
+        $cotacaoAtual['cidade_uf'] ?? '',
+        !empty($cotacaoAtual['cep']) ? 'CEP ' . $cotacaoAtual['cep'] : ''
+    ]));
+} else {
+    $enderecoInputPadrao = implode(', ', array_filter([
+        $conta['cidade_uf'] ?? '',
+        !empty($conta['cep']) ? 'CEP ' . $conta['cep'] : ''
+    ]));
+}
+$cepPadrao = $cotacaoAtual['cep'] ?? ($conta['cep'] ?? '');
 
 if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) {
     if (empty($carrinho)) {
@@ -89,10 +109,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) 
 
                 $totalReal = $subtotalReal + $freteReal;
 
-                $cepDigitado = preg_replace('/\D/', '', $_POST['cep_entrega'] ?? ($cotacaoSessao['cep'] ?? ($conta['cep'] ?? '')));
+                $rawCep = $_POST['cep_entrega'] ?: ($_POST['endereco_entrega'] ?? '');
+                $matchCep = [];
+                preg_match('/\d{8}/', preg_replace('/\D/', '', $rawCep), $matchCep);
+                $cepDigitado = $matchCep[0] ?? preg_replace('/\D/', '', $cotacaoSessao['cep'] ?? ($conta['cep'] ?? ''));
+
                 if (strlen($cepDigitado) !== 8) {
                     $pdo->rollBack();
-                    $erroPedido = "Informe um CEP válido com 8 dígitos para calcular e concluir a entrega.";
+                    $erroPedido = "Informe um CEP válido com 8 dígitos e clique em Calcular para concluir a entrega.";
                 } else {
                     $cepFormatado = substr($cepDigitado, 0, 5) . '-' . substr($cepDigitado, 5, 3);
                     $baseEndereco = trim((string)($cotacaoSessao['endereco_sugerido'] ?? ($conta['endereco'] ?? '')));
@@ -193,7 +217,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) 
         .grid-cart { display: grid; grid-template-columns: 1.6fr 1fr; gap: 20px; }
         .panel {
             background: var(--bg-panel); border: 1px solid var(--border-cyan);
-            border-radius: 16px; padding: 20px;
+            border-radius: 16px; padding: 22px;
         }
         .cart-row {
             display: flex; align-items: center; gap: 14px;
@@ -206,41 +230,95 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) 
             background: var(--bg-panel); color: #fff; text-decoration: none;
             display: inline-flex; align-items: center; justify-content: center; font-weight: 700;
         }
-        .cep-box {
-            margin-bottom: 14px; padding-bottom: 14px;
-            border-bottom: 1px solid rgba(148,163,184,0.2);
+        .summary-line { display: flex; justify-content: space-between; margin-bottom: 12px; font-size: 0.95rem; color: #cbd5e1; }
+        .summary-total {
+            display: flex; justify-content: space-between; font-size: 1.25rem; font-weight: 800;
+            border-top: 1px solid rgba(148,163,184,0.2); padding-top: 14px; margin-top: 12px; margin-bottom: 18px;
         }
-        .cep-row { display: flex; gap: 8px; margin-top: 6px; }
-        .cep-row input { margin: 0 !important; flex: 1; }
-        .btn-cep {
-            background: rgba(0, 229, 255, 0.16); color: var(--cyan);
-            border: 1px solid var(--border-cyan); border-radius: 10px;
-            padding: 0 14px; font-weight: 700; cursor: pointer; white-space: nowrap;
+        .endereco-box {
+            margin-bottom: 16px;
         }
-        .btn-cep:hover { background: rgba(0, 229, 255, 0.28); }
-        .frete-options { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+        .endereco-label {
+            display: block;
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+        }
+        .endereco-row {
+            display: flex;
+            gap: 8px;
+            align-items: stretch;
+        }
+        .endereco-row input[type="text"] {
+            flex: 1;
+            width: 100%;
+            padding: 11px 14px;
+            border-radius: 10px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-cyan);
+            color: #fff;
+            outline: none;
+            font-size: 0.92rem;
+        }
+        .endereco-row input[type="text"]:focus {
+            border-color: var(--cyan);
+            box-shadow: 0 0 10px rgba(0, 229, 255, 0.2);
+        }
+        .btn-calcular {
+            background: rgba(0, 229, 255, 0.14);
+            color: var(--cyan);
+            border: 1px solid var(--cyan);
+            border-radius: 10px;
+            padding: 0 16px;
+            font-weight: 700;
+            font-size: 0.9rem;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: 0.2s;
+        }
+        .btn-calcular:hover:not(:disabled) {
+            background: rgba(0, 229, 255, 0.25);
+        }
+        .btn-calcular:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+        .info-cep {
+            display: block;
+            margin-top: 7px;
+            font-size: 0.82rem;
+            color: var(--cyan);
+            min-height: 16px;
+        }
+        .frete-options {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin-top: 10px;
+        }
         .frete-option {
-            display: flex; justify-content: space-between; align-items: center;
-            background: var(--bg-card); border: 1px solid rgba(148,163,184,0.2);
-            padding: 8px 10px; border-radius: 8px; font-size: 0.84rem; cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--bg-card);
+            border: 1px solid rgba(148,163,184,0.22);
+            padding: 9px 12px;
+            border-radius: 9px;
+            font-size: 0.84rem;
+            cursor: pointer;
+            transition: 0.2s;
         }
         .frete-option.active {
             border-color: var(--cyan);
-            background: rgba(0, 229, 255, 0.1);
-        }
-        .summary-line { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 0.95rem; color: #cbd5e1; }
-        .summary-total {
-            display: flex; justify-content: space-between; font-size: 1.2rem; font-weight: 800;
-            border-top: 1px solid rgba(148,163,184,0.2); padding-top: 12px; margin-top: 12px;
-        }
-        input[type="text"] {
-            width: 100%; padding: 11px 14px; border-radius: 10px;
-            background: var(--bg-card); border: 1px solid var(--border-cyan);
-            color: #fff; margin-top: 8px; margin-bottom: 14px; outline: none;
+            background: rgba(0, 229, 255, 0.12);
         }
         .btn-checkout {
             width: 100%; background: var(--cyan); color: #030b17; border: none;
-            border-radius: 10px; padding: 13px; font-weight: 800; font-size: 1rem; cursor: pointer;
+            border-radius: 10px; padding: 14px; font-weight: 800; font-size: 1rem; cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn-checkout:hover {
+            filter: brightness(1.06);
         }
         .error-box {
             background: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444;
@@ -293,21 +371,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) 
         <div class="panel">
             <h3 style="margin-bottom:16px;">Resumo do pedido</h3>
 
-            <?php if (!empty($carrinho)): ?>
-                <div class="cep-box">
-                    <label for="cep_frete" style="font-size:0.85rem; color:var(--text-muted);">
-                        CEP de entrega
-                    </label>
-                    <div class="cep-row">
-                        <input type="text" id="cep_frete" maxlength="9" placeholder="00000-000"
-                               value="<?= htmlspecialchars($conta['cep'] ?? '') ?>">
-                        <button type="button" id="btnCalcularFrete" class="btn-cep">Calcular frete</button>
-                    </div>
-                    <small id="infoEnderecoCep" style="display:block; margin-top:6px; color:var(--cyan);"></small>
-                    <div id="listaOpcoesFrete" class="frete-options"></div>
-                </div>
-            <?php endif; ?>
-
             <div class="summary-line">
                 <span>Subtotal</span>
                 <span id="resumoSubtotal">R$ <?= number_format($subtotal, 2, ',', '.') ?></span>
@@ -322,8 +385,45 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) 
             </div>
 
             <?php if (!empty($carrinho)): ?>
-                <form method="POST" action="" id="formCheckout" style="margin-top:16px;">
-                    <input type="hidden" name="cep_entrega" id="inputCepEntrega" value="<?= htmlspecialchars($conta['cep'] ?? '') ?>">
+                <form method="POST" action="" id="formCheckout">
+                    <div class="endereco-box">
+                        <label for="endereco_entrega_input" class="endereco-label">
+                            Endereço de entrega
+                        </label>
+                        <div class="endereco-row">
+                            <input
+                                type="text"
+                                id="endereco_entrega_input"
+                                name="endereco_entrega"
+                                placeholder="Ex: Montes Claros, CEP 39400000"
+                                value="<?= htmlspecialchars($enderecoInputPadrao) ?>"
+                            >
+                            <button type="button" id="btnCalcularFrete" class="btn-calcular">Calcular</button>
+                        </div>
+                        <small id="infoEnderecoCep" class="info-cep">
+                            <?php if ($cotacaoAtual && !empty($cotacaoAtual['cidade_uf'])): ?>
+                                <?= htmlspecialchars(implode(' — ', array_filter([$cotacaoAtual['cidade_uf'], $cotacaoAtual['endereco_sugerido'] ?? '']))) ?>
+                            <?php endif; ?>
+                        </small>
+                        <div id="listaOpcoesFrete" class="frete-options">
+                            <?php if ($cotacaoAtual && !empty($cotacaoAtual['opcoes'])): ?>
+                                <?php foreach ($cotacaoAtual['opcoes'] as $idx => $op): ?>
+                                    <div class="frete-option <?= $idx === 0 ? 'active' : '' ?>" data-idx="<?= (int)$idx ?>" data-valor="<?= (float)$op['valor'] ?>">
+                                        <div>
+                                            <strong><?= htmlspecialchars($op['servico']) ?></strong>
+                                            <small style="display:block; color:#94a3b8;">
+                                                <?= htmlspecialchars($op['transportadora']) ?>
+                                                <?= !empty($op['prazo_dias']) ? ' • ' . (int)$op['prazo_dias'] . ' dia(s) úteis' : '' ?>
+                                            </small>
+                                        </div>
+                                        <strong><?= (float)$op['valor'] == 0 ? 'Grátis' : 'R$ ' . number_format((float)$op['valor'], 2, ',', '.') ?></strong>
+                                    </div>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+
+                    <input type="hidden" name="cep_entrega" id="inputCepEntrega" value="<?= htmlspecialchars($cepPadrao) ?>">
                     <input type="hidden" name="frete_selecionado_idx" id="inputFreteIdx" value="0">
                     <button type="submit" name="finalizar_compra" class="btn-checkout">Finalizar compra</button>
                 </form>
@@ -334,7 +434,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['finalizar_compra'])) 
 
 <script>
 const btnCalc = document.getElementById('btnCalcularFrete');
-const inputCep = document.getElementById('cep_frete');
+const inputEndereco = document.getElementById('endereco_entrega_input');
 const listaOpcoes = document.getElementById('listaOpcoesFrete');
 const infoCep = document.getElementById('infoEnderecoCep');
 const elFrete = document.getElementById('resumoFrete');
@@ -342,13 +442,23 @@ const elTotal = document.getElementById('resumoTotal');
 const hiddenCep = document.getElementById('inputCepEntrega');
 const hiddenIdx = document.getElementById('inputFreteIdx');
 const subtotalNum = <?= json_encode((float)$subtotal) ?>;
+const temCotacaoInicial = <?= json_encode(!empty($cotacaoAtual)) ?>;
+
+let ultimoCepCalculado = '';
+let timerDigitacao = null;
 
 function formatBRL(val) {
     return val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function aplicarOpcao(op, idx) {
-    const valorFrete = Number(op.valor || 0);
+function extrairCep(texto) {
+    const digitos = (texto || '').replace(/\D/g, '');
+    const match = digitos.match(/\d{8}/);
+    return match ? match[0] : '';
+}
+
+function aplicarOpcao(valorFreteNum, idx) {
+    const valorFrete = Number(valorFreteNum || 0);
     elFrete.textContent = valorFrete === 0 ? 'Grátis' : formatBRL(valorFrete);
     elTotal.textContent = formatBRL(subtotalNum + valorFrete);
     hiddenIdx.value = idx;
@@ -358,71 +468,108 @@ function aplicarOpcao(op, idx) {
     });
 }
 
-if (btnCalc && inputCep) {
-    inputCep.addEventListener('input', () => {
-        if (hiddenCep) {
-            hiddenCep.value = inputCep.value.trim();
-        }
-    });
+async function calcularFreteAutomatico(forcar = false) {
+    if (!inputEndereco || !btnCalc) return;
 
-    btnCalc.addEventListener('click', async () => {
-        const cepLimpo = inputCep.value.replace(/\D/g, '');
-        if (cepLimpo.length !== 8) {
-            infoCep.textContent = 'Digite um CEP válido com 8 dígitos.';
+    const cepLimpo = extrairCep(inputEndereco.value);
+    if (cepLimpo.length !== 8) {
+        if (forcar) {
+            infoCep.style.color = '#f87171';
+            infoCep.textContent = 'Informe um CEP válido com 8 dígitos no campo de entrega.';
+        }
+        return;
+    }
+
+    if (!forcar && cepLimpo === ultimoCepCalculado) {
+        return;
+    }
+
+    ultimoCepCalculado = cepLimpo;
+    btnCalc.disabled = true;
+    btnCalc.textContent = 'Calculando...';
+    infoCep.style.color = '#00e5ff';
+    infoCep.textContent = 'Buscando opções de entrega...';
+    listaOpcoes.innerHTML = '';
+
+    try {
+        const resp = await fetch('calcular_frete.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cep: cepLimpo })
+        });
+        const data = await resp.json();
+
+        if (!resp.ok || !data.sucesso) {
+            ultimoCepCalculado = '';
+            infoCep.style.color = '#f87171';
+            infoCep.textContent = data.erro || 'Não foi possível calcular o frete.';
             return;
         }
 
-        btnCalc.disabled = true;
-        btnCalc.textContent = 'Calculando...';
-        listaOpcoes.innerHTML = '';
+        infoCep.style.color = '#00e5ff';
+        hiddenCep.value = data.cep;
+        const partesInfo = [data.cidade_uf, data.endereco_sugerido].filter(Boolean);
+        infoCep.textContent = partesInfo.join(' — ');
 
-        try {
-            const resp = await fetch('calcular_frete.php', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cep: cepLimpo })
+        if (Array.isArray(data.opcoes) && data.opcoes.length > 0) {
+            data.opcoes.forEach((op, idx) => {
+                const card = document.createElement('div');
+                card.className = 'frete-option' + (idx === 0 ? ' active' : '');
+                const prazo = op.prazo_dias ? `${op.prazo_dias} dia(s) úteis` : '';
+                const valorFmt = Number(op.valor) === 0 ? 'Grátis' : formatBRL(Number(op.valor));
+                card.innerHTML = `
+                    <div>
+                        <strong>${op.servico}</strong>
+                        <small style="display:block; color:#94a3b8;">${op.transportadora}${prazo ? ' • ' + prazo : ''}</small>
+                    </div>
+                    <strong>${valorFmt}</strong>
+                `;
+                card.addEventListener('click', () => aplicarOpcao(Number(op.valor), idx));
+                listaOpcoes.appendChild(card);
             });
-            const data = await resp.json();
 
-            if (!resp.ok || !data.sucesso) {
-                infoCep.textContent = data.erro || 'Não foi possível calcular o frete.';
-                return;
+            aplicarOpcao(Number(data.opcoes[0].valor), 0);
+        }
+    } catch (err) {
+        ultimoCepCalculado = '';
+        infoCep.style.color = '#f87171';
+        infoCep.textContent = 'Erro ao consultar o servidor de frete.';
+    } finally {
+        btnCalc.disabled = false;
+        btnCalc.textContent = 'Calcular';
+    }
+}
+
+document.querySelectorAll('.frete-option').forEach((card, idx) => {
+    card.addEventListener('click', () => aplicarOpcao(card.dataset.valor, idx));
+});
+
+if (btnCalc && inputEndereco) {
+    inputEndereco.addEventListener('input', () => {
+        const cepEncontrado = extrairCep(inputEndereco.value);
+        if (hiddenCep && cepEncontrado.length === 8) {
+            hiddenCep.value = `${cepEncontrado.slice(0, 5)}-${cepEncontrado.slice(5)}`;
+        }
+
+        clearTimeout(timerDigitacao);
+        if (cepEncontrado.length === 8) {
+            timerDigitacao = setTimeout(() => calcularFreteAutomatico(false), 500);
+        }
+    });
+
+    btnCalc.addEventListener('click', () => calcularFreteAutomatico(true));
+
+    window.addEventListener('DOMContentLoaded', () => {
+        const cepInicial = extrairCep(inputEndereco.value);
+        if (cepInicial.length === 8) {
+            if (temCotacaoInicial) {
+                ultimoCepCalculado = cepInicial;
+            } else {
+                calcularFreteAutomatico(false);
             }
-
-            hiddenCep.value = data.cep;
-            const partesInfo = [data.cidade_uf, data.endereco_sugerido].filter(Boolean);
-            infoCep.textContent = partesInfo.join(' — ');
-
-            if (Array.isArray(data.opcoes) && data.opcoes.length > 0) {
-                data.opcoes.forEach((op, idx) => {
-                    const card = document.createElement('div');
-                    card.className = 'frete-option' + (idx === 0 ? ' active' : '');
-                    const prazo = op.prazo_dias ? `${op.prazo_dias} dia(s) úteis` : '';
-                    const valorFmt = Number(op.valor) === 0 ? 'Grátis' : formatBRL(Number(op.valor));
-                    card.innerHTML = `
-                        <div>
-                            <strong>${op.servico}</strong>
-                            <small style="display:block; color:#94a3b8;">${op.transportadora}${prazo ? ' • ' + prazo : ''}</small>
-                        </div>
-                        <strong>${valorFmt}</strong>
-                    `;
-                    card.addEventListener('click', () => aplicarOpcao(op, idx));
-                    listaOpcoes.appendChild(card);
-                });
-
-                aplicarOpcao(data.opcoes[0], 0);
-            }
-        } catch (err) {
-            infoCep.textContent = 'Erro ao consultar o servidor de frete.';
-        } finally {
-            btnCalc.disabled = false;
-            btnCalc.textContent = 'Calcular frete';
         }
     });
 }
 </script>
 </body>
 </html>
-```[cite: 6, 7, 8]
-
-If the progress bar still does not appear or shipping still does not trigger, share a screenshot of the browser page or the `calcular_frete.php` response in DevTools -> Network for a more targeted check.
